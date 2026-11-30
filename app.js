@@ -33,6 +33,15 @@ app.use(express.urlencoded({ limit: '50mb', extended: true }));
 app.use(express.static(path.join(__dirname, 'public')));
 app.use(cookieParser());
 
+// Caché ligera del panel admin (se limpia automáticamente en cualquier POST)
+let cacheAdminPanel = { data: null, expira: 0 };
+app.use((req, res, next) => {
+    if (req.method === 'POST') {
+        cacheAdminPanel = { data: null, expira: 0 };
+    }
+    next();
+});
+
 // Función auxiliar para evitar que peticiones a servidores GPS externos cuelguen la página
 async function fetchConTimeout(url, options = {}, timeoutMs = 7000) {
     const controller = new AbortController();
@@ -145,25 +154,37 @@ app.get('/setup-admin', async (req, res) => {
 
 /**
  * ============================================================================
- * 3. MÓDULO ADMINISTRATIVO (PANEL Y CONDUCTORES)
+ * 3. MÓDULO ADMINISTRATIVO (PANEL OPTIMIZADO Y CONDUCTORES)
  * ============================================================================
  */
 app.get('/admin', verificarRol(['admin']), async (req, res) => {
     try {
+        const ahora = Date.now();
+        if (cacheAdminPanel.data && cacheAdminPanel.expira > ahora) {
+            return res.render('admin', {
+                title: 'Panel Administrativo',
+                inspecciones: cacheAdminPanel.data,
+                usuario: req.usuario
+            });
+        }
+
         const inspecciones = await prisma.inspeccion.findMany({
             where: { eliminado: false },
-            include: { conductor: true, vehiculo: true },
+            include: {
+                conductor: { select: { id: true, nombre: true, documento: true } },
+                vehiculo: { select: { placa: true, tipo: true, modelo: true } }
+            },
             orderBy: { fecha_apertura: 'desc' }
         });
 
         const inspeccionesProcesadas = inspecciones.map(insp => {
+            const datos = insp.datos_chequeo || {};
+            const items = datos.chequeo_items || {};
+
             let estadoBadge = 'Pendiente';
             let badgeClass = 'bg-warning text-dark';
 
             if (insp.estado === 'Finalizada') {
-                const datos = insp.datos_chequeo || {};
-                const items = datos.chequeo_items || {};
-
                 const tieneDefectos = Object.values(items).includes('MALO') ||
                                       (datos.descripcion_defecto && datos.descripcion_defecto.trim() !== '');
 
@@ -176,14 +197,36 @@ app.get('/admin', verificarRol(['admin']), async (req, res) => {
                 }
             }
 
+            // Conservar solo lo que usa la tabla y KPIs (descarta firmas Base64 pesadas de RAM)
+            const datosLigeros = {
+                kilometraje_final: datos.kilometraje_final || null,
+                firma_coordinador_img: Boolean(datos.firma_coordinador_img),
+                fecha_vencimiento_soat: datos.fecha_vencimiento_soat || '',
+                fecha_revision: datos.fecha_revision || '',
+                doc_poliza_rcc: datos.doc_poliza_rcc || '',
+                doc_poliza_todo_riesgo: datos.doc_poliza_todo_riesgo || '',
+                doc_tarjeta_operacion: datos.doc_tarjeta_operacion || '',
+                chequeo_items: items
+            };
+
             return {
-                ...insp,
+                id: insp.id,
+                estado: insp.estado,
+                fecha_apertura: insp.fecha_apertura,
+                fecha_cierre: insp.fecha_cierre,
+                kilometraje_salida: insp.kilometraje_salida,
+                vehiculo_placa: insp.vehiculo_placa,
+                conductor: insp.conductor,
+                vehiculo: insp.vehiculo,
+                datos_chequeo: datosLigeros,
                 estadoBadge,
                 badgeClass,
                 km_inicio: insp.kilometraje_salida,
-                km_fin: insp.datos_chequeo?.kilometraje_final || '---'
+                km_fin: datos.kilometraje_final || '---'
             };
         });
+
+        cacheAdminPanel = { data: inspeccionesProcesadas, expira: ahora + 60000 };
 
         res.render('admin', {
             title: 'Panel Administrativo',
@@ -738,7 +781,24 @@ app.post('/admin/inspeccion/firma-masiva', verificarRol(['admin']), async (req, 
  * ============================================================================
  */
 
-// Traductor compartido para garantizar diseño 100% idéntico entre PDF individual y masivo
+// Bloqueo para evitar que dos descargas masivas simultáneas agoten la RAM del servidor
+let pdfMasivoEnProceso = false;
+
+// Opciones de Chromium optimizadas para contenedores Docker / Easypanel
+const PUPPETEER_LAUNCH_OPTIONS = {
+    headless: true,
+    args: [
+        '--no-sandbox',
+        '--disable-setuid-sandbox',
+        '--disable-dev-shm-usage',
+        '--disable-gpu',
+        '--no-first-run',
+        '--disable-extensions',
+        '--disable-background-networking'
+    ]
+};
+
+// Traductor compartido (blindado contra nulos) para PDF individual y masivo
 function construirDatosPdfInspeccion(insp, usuarioAdmin) {
     const datos = insp.datos_chequeo || {};
     const items = datos.chequeo_items || {};
@@ -759,22 +819,29 @@ function construirDatosPdfInspeccion(insp, usuarioAdmin) {
         }
     }
 
+    const nombreConductor = insp.conductor?.nombre || 'Sin asignar';
+    const docConductor = insp.conductor?.documento || '';
+
     const inspeccionFormateada = {
         id: insp.id,
-        placa: insp.vehiculo_placa,
+        placa: insp.vehiculo_placa || '',
         codigo_inspeccion: insp.id,
         fecha_inspeccion: insp.fecha_apertura,
-        hora_inspeccion: new Date(insp.fecha_apertura).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }),
-        hora_salida: insp.fecha_cierre ? new Date(insp.fecha_cierre).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }) : '',
+        hora_inspeccion: insp.fecha_apertura
+            ? new Date(insp.fecha_apertura).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })
+            : '',
+        hora_salida: insp.fecha_cierre
+            ? new Date(insp.fecha_cierre).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })
+            : '',
         estado: estadoReal,
-        nombre_conductor: insp.conductor.nombre,
-        cc_conductor: insp.conductor.documento,
-        tipo_vehiculo: insp.vehiculo.tipo,
-        licencia_conductor: datos.licencia_conductor || items.licencia_conductor,
-        categoria_licencia: datos.categoria_licencia || items.categoria_licencia,
-        modelo_vehiculo: insp.vehiculo.modelo,
-        empresa: datos.empresa || items.empresa,
-        vigencia_licencia: datos.vigencia_licencia || items.vigencia_licencia,
+        nombre_conductor: nombreConductor,
+        cc_conductor: docConductor,
+        tipo_vehiculo: insp.vehiculo?.tipo || '',
+        licencia_conductor: datos.licencia_conductor || items.licencia_conductor || '',
+        categoria_licencia: datos.categoria_licencia || items.categoria_licencia || '',
+        modelo_vehiculo: insp.vehiculo?.modelo || '',
+        empresa: datos.empresa || items.empresa || '',
+        vigencia_licencia: datos.vigencia_licencia || items.vigencia_licencia || '',
         doc_licencia_transito: datos.doc_licencia_transito || items.doc_licencia_transito || '',
         fecha_vencimiento_soat: datos.fecha_vencimiento_soat || items.fecha_vencimiento_soat || '',
         fecha_revision: datos.fecha_revision || items.fecha_revision || '',
@@ -782,13 +849,15 @@ function construirDatosPdfInspeccion(insp, usuarioAdmin) {
         doc_poliza_todo_riesgo: datos.doc_poliza_todo_riesgo || items.doc_poliza_todo_riesgo || '',
         doc_tarjeta_operacion: datos.doc_tarjeta_operacion || items.doc_tarjeta_operacion || '',
         fecha_cambio_aceite: datos.fecha_cambio_aceite || items.fecha_cambio_aceite || '',
-        kilometraje_entrada: insp.kilometraje_salida,
-        kilometraje_salida: datos.kilometraje_final,
-        distancia_recorrida: datos.kilometraje_final ? (parseFloat(datos.kilometraje_final) - parseFloat(insp.kilometraje_salida)).toFixed(1) : 0,
+        kilometraje_entrada: insp.kilometraje_salida || 0,
+        kilometraje_salida: datos.kilometraje_final || '',
+        distancia_recorrida: datos.kilometraje_final
+            ? (parseFloat(datos.kilometraje_final) - parseFloat(insp.kilometraje_salida || 0)).toFixed(1)
+            : 0,
         total_bueno,
         total_malo,
         total_na,
-        observaciones_generales: datos.observaciones_generales,
+        observaciones_generales: datos.observaciones_generales || '',
         tiene_defectos: (total_malo > 0 || items.defecto_frontal || items.defecto_trasero || items.defecto_lateral_izq || items.defecto_lateral_der || items.defecto_motor || items.defecto_chasis || datos.descripcion_defecto) ? 1 : 0,
         defecto_frontal: !!items.defecto_frontal,
         defecto_trasero: !!items.defecto_trasero,
@@ -796,12 +865,12 @@ function construirDatosPdfInspeccion(insp, usuarioAdmin) {
         defecto_lateral_der: !!items.defecto_lateral_der,
         defecto_motor: !!items.defecto_motor,
         defecto_chasis: !!items.defecto_chasis,
-        descripcion_defecto: datos.descripcion_defecto,
-        firma_conductor: datos.firma_conductor,
-        nombre_firma_conductor: datos.nombre_firma_conductor || insp.conductor.nombre,
+        descripcion_defecto: datos.descripcion_defecto || '',
+        firma_conductor: datos.firma_conductor || '',
+        nombre_firma_conductor: datos.nombre_firma_conductor || nombreConductor,
         firma_coordinador_img: datos.firma_coordinador_img || null,
-        firma_coordinador: datos.nombre_coordinador || usuarioAdmin?.nombre,
-        cc_coordinador: datos.cc_coordinador || usuarioAdmin?.documento
+        firma_coordinador: datos.nombre_coordinador || usuarioAdmin?.nombre || '',
+        cc_coordinador: datos.cc_coordinador || usuarioAdmin?.documento || ''
     };
 
     const categorias = {
@@ -849,10 +918,17 @@ function construirDatosPdfInspeccion(insp, usuarioAdmin) {
 }
 
 // Motor unificado de descarga masiva: renderiza cada informe con views/pdf-template.ejs
-// intacto y los une en un solo PDF con pdf-lib (sin romper la hoja única)
+// intacto y los une en un solo PDF con pdf-lib (sin romper el tamaño de hoja única)
 async function generarPdfUnificadoInspecciones(req, res, filtros) {
     let browser = null;
     const respondeJson = req.method === 'POST';
+
+    if (pdfMasivoEnProceso) {
+        const msg = 'Ya hay una descarga masiva en proceso. Espera unos segundos e intenta de nuevo.';
+        return respondeJson ? res.status(429).json({ message: msg }) : res.status(429).send(msg);
+    }
+
+    pdfMasivoEnProceso = true;
 
     try {
         const { ids, fechaInicio, fechaFin, placa, mes, conductorId, conductor } = filtros;
@@ -920,9 +996,8 @@ async function generarPdfUnificadoInspecciones(req, res, filtros) {
                 : res.send(`<h2 style="text-align:center; padding:50px; font-family:Arial;">${msg}</h2>`);
         }
 
-        // Protección de memoria para evitar saturar el servidor si alguien intenta bajar toda la BD sin filtrar
-        if (inspecciones.length > 150) {
-            const msg = `Se encontraron ${inspecciones.length} inspecciones. Por favor filtra por placa o por mes (máximo 150 páginas por PDF).`;
+        if (inspecciones.length > 80) {
+            const msg = `Se encontraron ${inspecciones.length} inspecciones. Por favor filtra por placa y mes (máximo 80 páginas por PDF).`;
             return respondeJson
                 ? res.status(400).json({ message: msg })
                 : res.status(400).send(`<h2 style="text-align:center; padding:50px; font-family:Arial;">${msg}</h2>`);
@@ -939,17 +1014,19 @@ async function generarPdfUnificadoInspecciones(req, res, filtros) {
         const templatePath = path.join(__dirname, 'views/pdf-template.ejs');
         const fechaImpresion = new Date().toLocaleString('es-ES');
 
-        // Abrir UN solo navegador y UNA sola pestaña para todo el lote
-        browser = await puppeteer.launch({
-            headless: true,
-            args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']
-        });
-        const page = await browser.newPage();
+        browser = await puppeteer.launch(PUPPETEER_LAUNCH_OPTIONS);
+        let page = await browser.newPage();
 
-        // Documento PDF maestro donde se insertará cada hoja sin alterar su diseño
         const pdfUnificado = await PDFDocument.create();
 
-        for (const insp of inspecciones) {
+        for (let i = 0; i < inspecciones.length; i++) {
+            // Reciclar pestaña cada 10 informes para liberar RAM acumulada en Docker
+            if (i > 0 && i % 10 === 0) {
+                await page.close().catch(() => {});
+                page = await browser.newPage();
+            }
+
+            const insp = inspecciones[i];
             const { inspeccionFormateada, categorias } = construirDatosPdfInspeccion(insp, req.usuario);
 
             const html = await ejs.renderFile(templatePath, {
@@ -957,17 +1034,18 @@ async function generarPdfUnificadoInspecciones(req, res, filtros) {
                 categorias,
                 logoSrc,
                 fechaImpresion,
-                adminSolicitante: req.usuario.nombre,
+                adminSolicitante: req.usuario?.nombre || 'Administrador',
                 formatoCodigo: 'SST-F-01'
             });
 
-            await page.setContent(html, { waitUntil: 'networkidle0' });
+            await page.setContent(html, { waitUntil: 'load', timeout: 60000 });
 
-            // Exactamente los mismos parámetros de tu PDF individual (1 hoja Letter, margen 10px)
+            // Exactamente la misma configuración del PDF individual (1 hoja Letter, margen 10px)
             const pdfIndividualBytes = await page.pdf({
                 format: 'Letter',
                 printBackground: true,
-                margin: { top: '10px', right: '10px', bottom: '10px', left: '10px' }
+                margin: { top: '10px', right: '10px', bottom: '10px', left: '10px' },
+                timeout: 60000
             });
 
             const docTemporal = await PDFDocument.load(pdfIndividualBytes);
@@ -975,19 +1053,19 @@ async function generarPdfUnificadoInspecciones(req, res, filtros) {
             paginasCopiadas.forEach(p => pdfUnificado.addPage(p));
         }
 
-        await browser.close();
-        browser = null;
-
         const pdfFinalBytes = await pdfUnificado.save();
 
-        const etiquetaPlaca = (placa && placa !== 'TODAS' && placa !== 'TODOS')
+        const rawPlaca = (placa && placa !== 'TODAS' && placa !== 'TODOS')
             ? placa.trim().toUpperCase()
-            : (inspecciones.length > 0 && new Set(inspecciones.map(i => i.vehiculo_placa)).size === 1
+            : (new Set(inspecciones.map(i => i.vehiculo_placa)).size === 1
                 ? inspecciones[0].vehiculo_placa
                 : 'Flota');
-        const etiquetaPeriodo = (fechaInicio && fechaFin)
+        const rawPeriodo = (fechaInicio && fechaFin)
             ? `${fechaInicio}_al_${fechaFin}`
             : (mes ? `Mes_${mes}` : 'Seleccion');
+
+        const etiquetaPlaca = String(rawPlaca).replace(/[^a-zA-Z0-9_-]/g, '');
+        const etiquetaPeriodo = String(rawPeriodo).replace(/[^a-zA-Z0-9_-]/g, '');
         const nombreArchivo = `Inspecciones_${etiquetaPlaca}_${etiquetaPeriodo}_${inspecciones.length}pags.pdf`;
 
         res.setHeader('Content-Type', 'application/pdf');
@@ -995,13 +1073,18 @@ async function generarPdfUnificadoInspecciones(req, res, filtros) {
         res.end(Buffer.from(pdfFinalBytes));
 
     } catch (error) {
-        if (browser) await browser.close();
         console.error('Error generando PDF unificado:', error);
+        const detalle = error?.message || 'Error desconocido';
         if (respondeJson) {
-            res.status(500).json({ message: 'Error al generar el PDF unificado.' });
+            res.status(500).json({ message: `Error al generar el PDF unificado: ${detalle}` });
         } else {
-            res.status(500).send('Error al generar el Libro Detallado PDF.');
+            res.status(500).send(`Error al generar el Libro Detallado PDF: ${detalle}`);
         }
+    } finally {
+        if (browser) {
+            await browser.close().catch(() => {});
+        }
+        pdfMasivoEnProceso = false;
     }
 }
 
@@ -1052,7 +1135,7 @@ app.get('/admin/inspeccion/reporte-maestro', verificarRol(['admin']), async (req
                     estadoLegible = 'CON DEFECTOS';
                     inspeccionesConDefectos.push({
                         id: insp.id, fecha: new Date(insp.fecha_apertura).toLocaleDateString('es-CO'),
-                        placa: insp.vehiculo_placa, conductor: insp.conductor.nombre,
+                        placa: insp.vehiculo_placa, conductor: insp.conductor?.nombre || 'Sin asignar',
                         descripcion_defecto: datos.descripcion_defecto, fallas: fallasExtraidas
                     });
                 } else {
@@ -1062,7 +1145,7 @@ app.get('/admin/inspeccion/reporte-maestro', verificarRol(['admin']), async (req
 
             tablaEjecutiva.push({
                 ticket: insp.id, fecha: new Date(insp.fecha_apertura).toLocaleDateString('es-CO'),
-                placa: insp.vehiculo_placa, conductor: insp.conductor.nombre,
+                placa: insp.vehiculo_placa, conductor: insp.conductor?.nombre || 'Sin asignar',
                 km_salida: insp.kilometraje_salida, km_llegada: datos.kilometraje_final || '-',
                 estado: estadoLegible
             });
@@ -1080,29 +1163,30 @@ app.get('/admin/inspeccion/reporte-maestro', verificarRol(['admin']), async (req
             tablaEjecutiva, inspeccionesConDefectos, logoSrc, fechaImpresion: new Date().toLocaleString('es-CO')
         });
 
-        browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] });
+        browser = await puppeteer.launch(PUPPETEER_LAUNCH_OPTIONS);
         const page = await browser.newPage();
-        await page.setContent(html, { waitUntil: 'networkidle0' });
+        await page.setContent(html, { waitUntil: 'load', timeout: 60000 });
         const pdfBytes = await page.pdf({ format: 'Letter', printBackground: true, margin: { top: '15px', bottom: '15px', right: '15px', left: '15px' } });
         await browser.close();
+        browser = null;
 
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Disposition', `attachment; filename="Resumen_Ejecutivo_${fechaInicio}_al_${fechaFin}.pdf"`);
         res.end(Buffer.from(pdfBytes));
 
     } catch (error) {
-        if (browser) await browser.close();
+        if (browser) await browser.close().catch(() => {});
         console.error('Error Reporte Maestro:', error);
         res.status(500).send('Error generando el Reporte Maestro.');
     }
 });
 
-// DESCARGA MASIVA UNIFICADA (GET: enlaces/formularios por Rango, Mes, Placa o IDs)
+// DESCARGA MASIVA UNIFICADA (GET: Centro de exportación por Rango, Mes, Placa o IDs)
 app.get('/admin/inspeccion/descarga-masiva', verificarRol(['admin']), async (req, res) => {
     await generarPdfUnificadoInspecciones(req, res, req.query);
 });
 
-// DESCARGA MASIVA UNIFICADA (POST: botón en un clic desde el panel admin.ejs)
+// DESCARGA MASIVA UNIFICADA (POST: botón en un clic desde la tabla admin.ejs)
 app.post('/admin/inspeccion/descarga-masiva', verificarRol(['admin']), async (req, res) => {
     await generarPdfUnificadoInspecciones(req, res, req.body);
 });
@@ -1137,19 +1221,20 @@ app.get('/admin/inspeccion/pdf/:id', verificarRol(['admin']), async (req, res) =
             formatoCodigo: 'SST-F-01'
         });
 
-        browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] });
+        browser = await puppeteer.launch(PUPPETEER_LAUNCH_OPTIONS);
         const page = await browser.newPage();
-        await page.setContent(html, { waitUntil: 'networkidle0' });
+        await page.setContent(html, { waitUntil: 'load', timeout: 60000 });
 
         const pdfBytes = await page.pdf({ format: 'Letter', printBackground: true, margin: { top: '10px', right: '10px', bottom: '10px', left: '10px' } });
         await browser.close();
+        browser = null;
 
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Disposition', `attachment; filename="Inspeccion_${inspeccionFormateada.placa}_${inspeccionId}.pdf"`);
         res.end(Buffer.from(pdfBytes));
 
     } catch (error) {
-        if (browser) await browser.close();
+        if (browser) await browser.close().catch(() => {});
         console.error('Error generando PDF:', error);
         res.status(500).send('Error al generar PDF.');
     }
@@ -1201,18 +1286,19 @@ app.post('/admin/patio/guardar', verificarRol(['admin']), async (req, res) => {
             fechaImpresion: new Date().toLocaleString('es-CO')
         });
 
-        browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] });
+        browser = await puppeteer.launch(PUPPETEER_LAUNCH_OPTIONS);
         const page = await browser.newPage();
-        await page.setContent(html, { waitUntil: 'networkidle0' });
+        await page.setContent(html, { waitUntil: 'load', timeout: 60000 });
 
         const pdfBytes = await page.pdf({ format: 'Letter', printBackground: true, margin: { top: '20px', right: '20px', bottom: '20px', left: '20px' } });
         await browser.close();
+        browser = null;
 
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Disposition', `attachment; filename="Auditoria_Patio_${placa}_${tipo_movimiento}.pdf"`);
         res.end(Buffer.from(pdfBytes));
     } catch (error) {
-        if (browser) await browser.close();
+        if (browser) await browser.close().catch(() => {});
         console.error('Error al procesar auditoría:', error);
         res.status(500).send('Error al generar el registro de patio: ' + error.message);
     }
@@ -1278,11 +1364,12 @@ app.post('/admin/patio/enviar-correo/:id', verificarRol(['admin']), async (req, 
             fechaImpresion: new Date().toLocaleString('es-CO')
         });
 
-        browser = await puppeteer.launch({ args: ['--no-sandbox', '--disable-setuid-sandbox'] });
+        browser = await puppeteer.launch(PUPPETEER_LAUNCH_OPTIONS);
         const page = await browser.newPage();
-        await page.setContent(html, { waitUntil: 'networkidle0' });
+        await page.setContent(html, { waitUntil: 'load', timeout: 60000 });
         const pdfBuffer = await page.pdf({ format: 'Letter', printBackground: true, margin: { top: '20px', right: '20px', bottom: '20px', left: '20px' } });
         await browser.close();
+        browser = null;
 
         const transporter = nodemailer.createTransport({
             service: 'gmail',
@@ -1338,7 +1425,7 @@ app.post('/admin/patio/enviar-correo/:id', verificarRol(['admin']), async (req, 
         await transporter.sendMail(mailOptions);
         res.send(`<script>alert('¡Reporte enviado con éxito al correo: ${correoCliente}!'); window.location.href='/admin/patio/historial';</script>`);
     } catch (error) {
-        if (browser) await browser.close();
+        if (browser) await browser.close().catch(() => {});
         console.error('Error enviando correo:', error);
         res.status(500).send('Hubo un error al enviar el correo. Verifique la consola del servidor para más detalles.');
     }
