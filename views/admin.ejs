@@ -573,6 +573,22 @@
 </head>
 <body>
 
+    <!-- PANTALLA DE CARGA AL UNIR MÚLTIPLES PDFS -->
+    <div id="overlayDescargaPdf" class="position-fixed top-0 start-0 w-100 h-100 d-none justify-content-center align-items-center"
+         style="background: rgba(11, 17, 32, 0.72); backdrop-filter: blur(4px); z-index: 9999;">
+        <div class="bg-white p-4 rounded-4 shadow-lg text-center border-top border-4 border-danger" style="max-width: 420px; width: 90%;">
+            <div class="position-relative d-inline-block mb-3">
+                <div class="spinner-border text-danger" style="width: 3.6rem; height: 3.6rem; border-width: 0.3rem;" role="status"></div>
+                <i class="fas fa-file-pdf text-dark position-absolute top-50 start-50 translate-middle fs-5"></i>
+            </div>
+            <h6 class="fw-bold text-dark mb-1" id="tituloOverlayPdf">Generando PDF Unificado...</h6>
+            <p class="text-muted small mb-3" id="detalleOverlayPdf">Compilando informes sin alterar el diseño de hoja única. Esto toma unos segundos.</p>
+            <div class="progress" style="height: 6px;">
+                <div class="progress-bar progress-bar-striped progress-bar-animated bg-danger w-100"></div>
+            </div>
+        </div>
+    </div>
+
     <!-- ==============================================================
          LÓGICA EJS: DATOS DE PERFIL, KPIS, FILTROS Y GRÁFICOS
          ============================================================== -->
@@ -708,7 +724,7 @@
             <div class="collapse navbar-collapse" id="navbarAdmin">
                 <ul class="navbar-nav ms-auto mb-2 mb-lg-0 mt-3 mt-lg-0 align-items-lg-center gap-2">
                     
-                    <!-- ACCESO DIRECTO: AUDITORÍA GPS (SIN LABORATORIOS TRACCAR/PLASPY) -->
+                    <!-- ACCESO DIRECTO: AUDITORÍA GPS -->
                     <li class="nav-item">
                         <a href="/admin/auditoria-horas" class="btn nav-pill-btn nav-pill-gps w-100 justify-content-start justify-content-lg-center">
                             <i class="fas fa-satellite-dish text-info"></i> Auditoría GPS
@@ -944,7 +960,7 @@
                         <h6 class="mb-0 fw-bold text-dark">
                             <i class="fas fa-file-export text-danger me-2"></i> Centro de Exportación de Auditorías
                         </h6>
-                        <span class="text-muted" style="font-size: 0.76rem;">Genera el resumen ejecutivo consolidado o el libro detallado de inspecciones en PDF.</span>
+                        <span class="text-muted" style="font-size: 0.76rem;">Genera el resumen ejecutivo consolidado o el libro detallado de inspecciones en un solo PDF.</span>
                     </div>
                     <div class="d-flex gap-2">
                         <button type="button" class="preset-btn" onclick="setRangoExportacion('mes_actual')">
@@ -991,7 +1007,7 @@
              ============================================================== -->
         <div class="surface-card overflow-hidden" id="seccionRegistro">
             
-            <!-- CABECERA DE SECCIÓN + PESTAÑAS RÁPIDAS + ACCIÓN MASIVA -->
+            <!-- CABECERA DE SECCIÓN + PESTAÑAS RÁPIDAS + ACCIONES MASIVAS -->
             <div class="p-3 p-lg-4 bg-white">
                 <div class="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-3">
                     <div>
@@ -1000,13 +1016,40 @@
                             Registro General de Inspecciones
                             <span class="badge bg-info tabular-nums" id="badgeTotalVisibles"><%= listaInspecciones.length %> de <%= listaInspecciones.length %></span>
                         </h5>
-                        <p class="text-muted small mb-0">Filtra por estado, placa, conductor o rango de fechas y firma múltiples inspecciones en un paso.</p>
+                        <p class="text-muted small mb-0">Filtra por estado, placa, conductor o mes para firmar o descargar todos los informes en un solo PDF.</p>
                     </div>
 
                     <div class="d-flex align-items-center gap-2 flex-wrap">
                         <button type="button" class="btn btn-sm btn-outline-secondary fw-semibold" data-bs-toggle="collapse" data-bs-target="#filtrosAvanzados" aria-expanded="false">
                             <i class="fas fa-sliders-h me-1"></i> Rango Fechas
                         </button>
+
+                        <!-- BOTÓN UNIFICADO DE DESCARGA MASIVA EN UN SOLO PDF -->
+                        <div class="btn-group btn-group-sm shadow-sm" role="group">
+                            <button type="button" class="btn btn-danger fw-bold px-3" id="btnDescargarPdfMasivo" onclick="descargarPdfUnificado('auto')" title="Descargar todos los informes filtrados (o los seleccionados) en un solo PDF">
+                                <i class="fas fa-file-pdf me-1"></i>
+                                <span id="textoBtnPdf">Descargar PDF</span>
+                                <span class="badge bg-white text-danger ms-1 tabular-nums" id="badgePdfCount" style="border:none;"><%= listaInspecciones.length %></span>
+                            </button>
+                            <button type="button" class="btn btn-danger dropdown-toggle dropdown-toggle-split" id="btnDescargarPdfMenu" data-bs-toggle="dropdown" aria-expanded="false" title="Opciones de descarga PDF">
+                                <span class="visually-hidden">Opciones de descarga</span>
+                            </button>
+                            <ul class="dropdown-menu dropdown-menu-end">
+                                <li>
+                                    <button type="button" class="dropdown-item fw-semibold" onclick="descargarPdfUnificado('filtrados')">
+                                        <i class="fas fa-layer-group text-danger"></i>
+                                        <span>Todos los filtrados (<strong id="menuPdfFiltrados" class="tabular-nums"><%= listaInspecciones.length %></strong> págs.)</span>
+                                    </button>
+                                </li>
+                                <li>
+                                    <button type="button" class="dropdown-item fw-semibold" onclick="descargarPdfUnificado('seleccionados')">
+                                        <i class="fas fa-check-square text-primary"></i>
+                                        <span>Solo seleccionados (<strong id="menuPdfSeleccionados" class="tabular-nums">0</strong> págs.)</span>
+                                    </button>
+                                </li>
+                            </ul>
+                        </div>
+
                         <button type="button" class="btn btn-sm btn-success fw-bold shadow-sm px-3" id="btnFirmaMasiva" onclick="abrirModalFirmaMasiva()">
                             <i class="fas fa-signature me-1"></i> Firmar Seleccionados
                             <span class="badge bg-white text-success ms-1 d-none" id="badgeSeleccionados" style="border:none;">0</span>
@@ -1170,6 +1213,7 @@
                                 else if (estadoTexto.includes('defecto')) estadoKey = 'defectos';
                             %>
                                 <tr class="fila-inspeccion"
+                                    data-id="<%= insp.id %>"
                                     data-ticket="#<%= String(insp.id).padStart(4, '0') %>"
                                     data-placa="<%= (insp.vehiculo_placa || '').toUpperCase() %>"
                                     data-conductor="<%= nombreCond.toLowerCase() %>"
@@ -1613,7 +1657,7 @@
         }
 
         // =========================================================
-        // 3. MOTOR DE SELECCIÓN Y FIRMA MASIVA
+        // 3. MOTOR DE SELECCIÓN, FIRMA MASIVA Y DESCARGA PDF UNIFICADA
         // =========================================================
         let signaturePadMasiva = null;
 
@@ -1646,6 +1690,123 @@
             if (badge) {
                 badge.innerText = count;
                 badge.classList.toggle('d-none', count === 0);
+            }
+
+            actualizarBotonDescargaPdf(count);
+        }
+
+        function actualizarBotonDescargaPdf(countSeleccionados) {
+            const totalFiltrados = filasCoincidentes.length;
+            const badgePdf = document.getElementById('badgePdfCount');
+            const textoBtn = document.getElementById('textoBtnPdf');
+            const menuFilt = document.getElementById('menuPdfFiltrados');
+            const menuSel = document.getElementById('menuPdfSeleccionados');
+
+            if (menuFilt) menuFilt.innerText = totalFiltrados;
+            if (menuSel) menuSel.innerText = countSeleccionados;
+
+            if (countSeleccionados > 0) {
+                if (textoBtn) textoBtn.innerText = 'Descargar PDF (Sel.)';
+                if (badgePdf) badgePdf.innerText = countSeleccionados;
+            } else {
+                if (textoBtn) textoBtn.innerText = 'Descargar PDF';
+                if (badgePdf) badgePdf.innerText = totalFiltrados;
+            }
+        }
+
+        async function descargarPdfUnificado(modo = 'auto') {
+            const idsSeleccionados = Array.from(document.querySelectorAll('.chk-inspeccion:checked'))
+                .map(cb => cb.value);
+
+            const idsFiltrados = filasCoincidentes
+                .map(fila => fila.dataset.id || fila.querySelector('.chk-inspeccion')?.value)
+                .filter(Boolean);
+
+            let idsFinales = [];
+            if (modo === 'seleccionados') {
+                if (idsSeleccionados.length === 0) {
+                    return alert('Marca al menos una casilla en la tabla para descargar solo seleccionados.');
+                }
+                idsFinales = idsSeleccionados;
+            } else if (modo === 'filtrados') {
+                idsFinales = idsFiltrados;
+            } else {
+                // Modo automático: si marcó casillas baja esas; si no, baja TODOS los resultados del filtro (ej. todo el mes)
+                idsFinales = idsSeleccionados.length > 0 ? idsSeleccionados : idsFiltrados;
+            }
+
+            if (idsFinales.length === 0) {
+                return alert('No hay inspecciones visibles con los filtros actuales para descargar.');
+            }
+
+            if (idsFinales.length > 150) {
+                return alert(
+                    `El filtro actual tiene ${idsFinales.length} inspecciones.\n\n` +
+                    `Por favor filtra por Placa o por Mes (máximo 150 páginas por PDF) o marca con las casillas las inspecciones que deseas descargar.`
+                );
+            }
+
+            const placa = document.getElementById('filtroPlaca')?.value || 'TODAS';
+            const mes = document.getElementById('filtroMes')?.value || 'TODOS';
+            const fechaInicio = document.getElementById('filtroDesde')?.value || '';
+            const fechaFin = document.getElementById('filtroHasta')?.value || '';
+
+            const btn = document.getElementById('btnDescargarPdfMasivo');
+            const btnMenu = document.getElementById('btnDescargarPdfMenu');
+            const overlay = document.getElementById('overlayDescargaPdf');
+            const tituloOverlay = document.getElementById('tituloOverlayPdf');
+            const detalleOverlay = document.getElementById('detalleOverlayPdf');
+
+            try {
+                if (btn) btn.disabled = true;
+                if (btnMenu) btnMenu.disabled = true;
+                if (tituloOverlay) tituloOverlay.innerText = `Generando PDF Unificado (${idsFinales.length} páginas)...`;
+                if (detalleOverlay) detalleOverlay.innerText = 'Conservando el diseño original de cada hoja. Por favor no cierres esta pestaña.';
+                if (overlay) {
+                    overlay.classList.remove('d-none');
+                    overlay.classList.add('d-flex');
+                }
+
+                const response = await fetch('/admin/inspeccion/descarga-masiva', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        ids: idsFinales,
+                        placa: placa !== 'TODAS' ? placa : '',
+                        mes: mes !== 'TODOS' ? mes : '',
+                        fechaInicio,
+                        fechaFin
+                    })
+                });
+
+                if (!response.ok) {
+                    const errData = await response.json().catch(() => ({}));
+                    throw new Error(errData.message || 'No se pudo generar el PDF unificado.');
+                }
+
+                const blob = await response.blob();
+                const url = window.URL.createObjectURL(blob);
+                const enlace = document.createElement('a');
+                enlace.href = url;
+
+                const disposition = response.headers.get('Content-Disposition');
+                const match = disposition && disposition.match(/filename="(.+)"/);
+                enlace.download = match ? match[1] : `Inspecciones_${placa !== 'TODAS' ? placa : 'Flota'}_${idsFinales.length}pags.pdf`;
+
+                document.body.appendChild(enlace);
+                enlace.click();
+                enlace.remove();
+                window.URL.revokeObjectURL(url);
+
+            } catch (error) {
+                alert(error.message || 'Error al descargar el PDF unificado.');
+            } finally {
+                if (btn) btn.disabled = false;
+                if (btnMenu) btnMenu.disabled = false;
+                if (overlay) {
+                    overlay.classList.add('d-none');
+                    overlay.classList.remove('d-flex');
+                }
             }
         }
 

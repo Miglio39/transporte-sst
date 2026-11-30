@@ -13,6 +13,7 @@ const fs = require('fs');
 const puppeteer = require('puppeteer');
 const nodemailer = require('nodemailer');
 const ejs = require('ejs');
+const { PDFDocument } = require('pdf-lib');
 
 const { PrismaClient } = require('./prisma/generated/client');
 const { verificarRol } = require('./middleware/auth');
@@ -62,7 +63,7 @@ app.get('/login', (req, res) => {
 app.post('/login', async (req, res) => {
     try {
         const { documento, password } = req.body;
-        
+
         const usuario = await prisma.usuario.findUnique({ where: { documento } });
         if (!usuario) {
             return res.render('login', { error: 'Documento o contraseña incorrectos' });
@@ -75,23 +76,23 @@ app.post('/login', async (req, res) => {
 
         // Token firmado por 180 días (6 meses)
         const token = jwt.sign(
-            { id: usuario.id, nombre: usuario.nombre, rol: usuario.rol }, 
-            process.env.JWT_SECRET || 'llave_de_respaldo_omega_2026', 
+            { id: usuario.id, nombre: usuario.nombre, rol: usuario.rol },
+            process.env.JWT_SECRET || 'llave_de_respaldo_omega_2026',
             { expiresIn: '180d' }
         );
 
         const tiempo6Meses = 180 * 24 * 60 * 60 * 1000;
-        
+
         // 🚨 CONFIGURACIÓN CRÍTICA PARA QUE LA PWA (APP MÓVIL) NO CIERRE LA SESIÓN 🚨
-        res.cookie('jwt', token, { 
-            httpOnly: true, 
+        res.cookie('jwt', token, {
+            httpOnly: true,
             secure: true,      // OBLIGATORIO para móviles con PWA instalada
             path: '/',         // OBLIGATORIO para que el sistema no lo borre al salir
             sameSite: 'lax',
             maxAge: tiempo6Meses,
             expires: new Date(Date.now() + tiempo6Meses)
         });
-        
+
         if (usuario.rol === 'admin') {
             return res.redirect('/admin');
         } else {
@@ -112,10 +113,10 @@ app.get('/logout', (req, res) => {
 app.get('/setup-admin', async (req, res) => {
     const salt = await bcrypt.genSalt(10);
     const hash = await bcrypt.hash('Omega2026*', salt);
-    
+
     await prisma.usuario.upsert({
         where: { documento: '1122141007' },
-        update: { password: hash }, 
+        update: { password: hash },
         create: { nombre: 'Yeison Uriel Vargas Vesga', documento: '1122141007', password: hash, rol: 'admin' }
     });
 
@@ -150,28 +151,28 @@ app.get('/setup-admin', async (req, res) => {
 app.get('/admin', verificarRol(['admin']), async (req, res) => {
     try {
         const inspecciones = await prisma.inspeccion.findMany({
-            where: { eliminado: false }, 
+            where: { eliminado: false },
             include: { conductor: true, vehiculo: true },
             orderBy: { fecha_apertura: 'desc' }
         });
 
         const inspeccionesProcesadas = inspecciones.map(insp => {
-            let estadoBadge = 'Pendiente'; 
-            let badgeClass = 'bg-warning text-dark'; 
+            let estadoBadge = 'Pendiente';
+            let badgeClass = 'bg-warning text-dark';
 
             if (insp.estado === 'Finalizada') {
                 const datos = insp.datos_chequeo || {};
                 const items = datos.chequeo_items || {};
-                
-                const tieneDefectos = Object.values(items).includes('MALO') || 
+
+                const tieneDefectos = Object.values(items).includes('MALO') ||
                                       (datos.descripcion_defecto && datos.descripcion_defecto.trim() !== '');
 
                 if (tieneDefectos) {
                     estadoBadge = 'Con defectos';
-                    badgeClass = 'bg-danger text-white'; 
+                    badgeClass = 'bg-danger text-white';
                 } else {
                     estadoBadge = 'Aprobado';
-                    badgeClass = 'bg-success text-white'; 
+                    badgeClass = 'bg-success text-white';
                 }
             }
 
@@ -245,7 +246,7 @@ app.post('/admin/conductores/editar/:id', verificarRol(['admin']), async (req, r
         const id = parseInt(req.params.id);
         const { nombre, documento, password } = req.body;
         const dataActualizar = { nombre, documento };
-        
+
         if (password && password.trim() !== '') {
             const salt = await bcrypt.genSalt(10);
             dataActualizar.password = await bcrypt.hash(password, salt);
@@ -295,7 +296,7 @@ app.get('/inspeccion', verificarRol(['conductor', 'admin']), (req, res) => {
         appVersion: '1.0.0',
         today: fechaHoy,
         formatoCodigo: 'SST-F-01',
-        usuarioActual: req.usuario 
+        usuarioActual: req.usuario
     });
 });
 
@@ -309,7 +310,7 @@ app.post('/inspeccion/inicio', verificarRol(['conductor', 'admin']), async (req,
         }
 
         let conductor = await prisma.usuario.findUnique({ where: { documento: cc_conductor } });
-        
+
         if (!conductor) {
             const urlDestino = req.usuario.rol === 'admin' ? '/admin' : '/panel-conductor';
             return res.status(400).send(`<!DOCTYPE html>
@@ -340,7 +341,7 @@ app.post('/inspeccion/inicio', verificarRol(['conductor', 'admin']), async (req,
         const nuevaInspeccion = await prisma.inspeccion.create({
             data: {
                 estado: 'En curso',
-                kilometraje_salida: parseInt(kilometraje_entrada), 
+                kilometraje_salida: parseInt(kilometraje_entrada),
                 conductor_id: conductor.id,
                 vehiculo_placa: vehiculo.placa,
                 datos_chequeo: { empresa, licencia_conductor, categoria_licencia, vigencia_licencia, firma_conductor: firma_conductor_base64, observaciones_generales, descripcion_defecto, chequeo_items: restoDelFormulario }
@@ -626,7 +627,7 @@ app.get('/admin/inspeccion/editar/:id', verificarRol(['admin']), async (req, res
     try {
         const insp = await prisma.inspeccion.findUnique({
             where: { id: parseInt(req.params.id) },
-            include: { vehiculo: true, conductor: true } 
+            include: { vehiculo: true, conductor: true }
         });
         if (!insp) return res.redirect('/admin');
         res.render('editar-inspeccion', { title: 'Editar Inspección', insp });
@@ -640,15 +641,15 @@ app.post('/admin/inspeccion/editar/:id', verificarRol(['admin']), async (req, re
         const id = parseInt(req.params.id);
         const inspActual = await prisma.inspeccion.findUnique({ where: { id } });
         let datos = inspActual.datos_chequeo || {};
-        
-        const { 
-            empresa, licencia_conductor, categoria_licencia, vigencia_licencia, 
-            doc_licencia_transito, fecha_vencimiento_soat, doc_poliza_rcc, 
+
+        const {
+            empresa, licencia_conductor, categoria_licencia, vigencia_licencia,
+            doc_licencia_transito, fecha_vencimiento_soat, doc_poliza_rcc,
             doc_poliza_todo_riesgo, doc_tarjeta_operacion, fecha_revision, fecha_cambio_aceite,
-            kilometraje_salida, kilometraje_final, observaciones_generales, descripcion_defecto, 
-            firma_coordinador_base64, ...chequeo_items 
+            kilometraje_salida, kilometraje_final, observaciones_generales, descripcion_defecto,
+            firma_coordinador_base64, ...chequeo_items
         } = req.body;
-        
+
         if (empresa !== undefined) datos.empresa = empresa;
         if (licencia_conductor !== undefined) datos.licencia_conductor = licencia_conductor;
         if (categoria_licencia !== undefined) datos.categoria_licencia = categoria_licencia;
@@ -663,7 +664,7 @@ app.post('/admin/inspeccion/editar/:id', verificarRol(['admin']), async (req, re
         if (observaciones_generales !== undefined) datos.observaciones_generales = observaciones_generales;
         if (descripcion_defecto !== undefined) datos.descripcion_defecto = descripcion_defecto;
         if (kilometraje_final) datos.kilometraje_final = parseFloat(kilometraje_final);
-        
+
         datos.chequeo_items = { ...datos.chequeo_items, ...chequeo_items };
 
         if (firma_coordinador_base64) {
@@ -699,7 +700,7 @@ app.post('/admin/inspeccion/eliminar/:id', verificarRol(['admin']), async (req, 
 app.post('/admin/inspeccion/firma-masiva', verificarRol(['admin']), async (req, res) => {
     try {
         const { ids, firma_base64 } = req.body;
-        
+
         if (!ids || ids.length === 0 || !firma_base64) {
             return res.status(400).json({ success: false, message: 'Faltan datos o no hay inspecciones seleccionadas.' });
         }
@@ -709,7 +710,7 @@ app.post('/admin/inspeccion/firma-masiva', verificarRol(['admin']), async (req, 
 
         for (const id of ids) {
             const insp = await prisma.inspeccion.findUnique({ where: { id: parseInt(id) } });
-            
+
             if (insp) {
                 let datos = insp.datos_chequeo || {};
                 datos.firma_coordinador_img = firma_base64;
@@ -733,9 +734,277 @@ app.post('/admin/inspeccion/firma-masiva', verificarRol(['admin']), async (req, 
 
 /**
  * ============================================================================
- * 6. MÓDULO EXPORTACIÓN PDF (INDIVIDUAL, MAESTRO Y DESCARGA MASIVA)
+ * 6. MÓDULO EXPORTACIÓN PDF (INDIVIDUAL, MAESTRO Y DESCARGA MASIVA UNIFICADA)
  * ============================================================================
  */
+
+// Traductor compartido para garantizar diseño 100% idéntico entre PDF individual y masivo
+function construirDatosPdfInspeccion(insp, usuarioAdmin) {
+    const datos = insp.datos_chequeo || {};
+    const items = datos.chequeo_items || {};
+
+    let total_bueno = 0, total_malo = 0, total_na = 0;
+    for (const key in items) {
+        if (items[key] === 'BUENO') total_bueno++;
+        if (items[key] === 'MALO') total_malo++;
+        if (items[key] === 'NA') total_na++;
+    }
+
+    let estadoReal = 'pendiente';
+    if (insp.estado === 'Finalizada') {
+        if (total_malo > 0 || (datos.descripcion_defecto && datos.descripcion_defecto.trim() !== '')) {
+            estadoReal = 'con_defectos';
+        } else {
+            estadoReal = 'aprobado';
+        }
+    }
+
+    const inspeccionFormateada = {
+        id: insp.id,
+        placa: insp.vehiculo_placa,
+        codigo_inspeccion: insp.id,
+        fecha_inspeccion: insp.fecha_apertura,
+        hora_inspeccion: new Date(insp.fecha_apertura).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }),
+        hora_salida: insp.fecha_cierre ? new Date(insp.fecha_cierre).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }) : '',
+        estado: estadoReal,
+        nombre_conductor: insp.conductor.nombre,
+        cc_conductor: insp.conductor.documento,
+        tipo_vehiculo: insp.vehiculo.tipo,
+        licencia_conductor: datos.licencia_conductor || items.licencia_conductor,
+        categoria_licencia: datos.categoria_licencia || items.categoria_licencia,
+        modelo_vehiculo: insp.vehiculo.modelo,
+        empresa: datos.empresa || items.empresa,
+        vigencia_licencia: datos.vigencia_licencia || items.vigencia_licencia,
+        doc_licencia_transito: datos.doc_licencia_transito || items.doc_licencia_transito || '',
+        fecha_vencimiento_soat: datos.fecha_vencimiento_soat || items.fecha_vencimiento_soat || '',
+        fecha_revision: datos.fecha_revision || items.fecha_revision || '',
+        doc_poliza_rcc: datos.doc_poliza_rcc || items.doc_poliza_rcc || '',
+        doc_poliza_todo_riesgo: datos.doc_poliza_todo_riesgo || items.doc_poliza_todo_riesgo || '',
+        doc_tarjeta_operacion: datos.doc_tarjeta_operacion || items.doc_tarjeta_operacion || '',
+        fecha_cambio_aceite: datos.fecha_cambio_aceite || items.fecha_cambio_aceite || '',
+        kilometraje_entrada: insp.kilometraje_salida,
+        kilometraje_salida: datos.kilometraje_final,
+        distancia_recorrida: datos.kilometraje_final ? (parseFloat(datos.kilometraje_final) - parseFloat(insp.kilometraje_salida)).toFixed(1) : 0,
+        total_bueno,
+        total_malo,
+        total_na,
+        observaciones_generales: datos.observaciones_generales,
+        tiene_defectos: (total_malo > 0 || items.defecto_frontal || items.defecto_trasero || items.defecto_lateral_izq || items.defecto_lateral_der || items.defecto_motor || items.defecto_chasis || datos.descripcion_defecto) ? 1 : 0,
+        defecto_frontal: !!items.defecto_frontal,
+        defecto_trasero: !!items.defecto_trasero,
+        defecto_lateral_izq: !!items.defecto_lateral_izq,
+        defecto_lateral_der: !!items.defecto_lateral_der,
+        defecto_motor: !!items.defecto_motor,
+        defecto_chasis: !!items.defecto_chasis,
+        descripcion_defecto: datos.descripcion_defecto,
+        firma_conductor: datos.firma_conductor,
+        nombre_firma_conductor: datos.nombre_firma_conductor || insp.conductor.nombre,
+        firma_coordinador_img: datos.firma_coordinador_img || null,
+        firma_coordinador: datos.nombre_coordinador || usuarioAdmin?.nombre,
+        cc_coordinador: datos.cc_coordinador || usuarioAdmin?.documento
+    };
+
+    const categorias = {
+        niveles: [
+            { label: 'Líquido refrigerante', valor: items.nivel_refrigerante, obs: items.obs_nivel_refrigerante },
+            { label: 'Líquido de frenos', valor: items.nivel_frenos, obs: items.obs_nivel_frenos },
+            { label: 'Aceite motor', valor: items.nivel_aceite, obs: items.obs_nivel_aceite },
+            { label: 'Líquido hidráulico', valor: items.nivel_hidraulico, obs: items.obs_nivel_hidraulico },
+            { label: 'Agua limpiavidrios', valor: items.nivel_agua, obs: items.obs_nivel_agua }
+        ],
+        pedales: [
+            { label: 'Acelerador', valor: items.pedal_acelerador, obs: items.obs_pedal_acelerador },
+            { label: 'Clutch/Embrague', valor: items.pedal_clutch, obs: items.obs_pedal_clutch },
+            { label: 'Freno', valor: items.pedal_freno, obs: items.obs_pedal_freno }
+        ],
+        luces: [
+            { label: 'Luces principales', valor: items.luz_principales, obs: items.obs_luz_principales },
+            { label: 'Direccionales', valor: items.luz_direccionales, obs: items.obs_luz_direccionales },
+            { label: 'Estacionarias', valor: items.luz_estacionarias, obs: items.obs_luz_estacionarias },
+            { label: 'Stops/Frenos', valor: items.luz_stops, obs: items.obs_luz_stops },
+            { label: 'Testigos tablero', valor: items.luz_testigos, obs: items.obs_luz_testigos },
+            { label: 'Luz reversa', valor: items.luz_reversa, obs: items.obs_luz_reversa },
+            { label: 'Luces internas', valor: items.luz_internas, obs: items.obs_luz_internas }
+        ],
+        equipo: [
+            { label: 'Extintor', valor: items.equipo_extintor, obs: items.obs_equipo_extintor },
+            { label: 'Fecha Venc. Extintor', valor: items.equipo_fecha_extintor, obs: items.obs_equipo_fecha_extintor },
+            { label: 'Llanta de repuesto', valor: items.equipo_llanta, obs: items.obs_equipo_llanta },
+            { label: 'Señales reflectivas', valor: items.equipo_senales, obs: items.obs_equipo_senales },
+            { label: 'Caja herramientas', valor: items.equipo_herramientas, obs: items.obs_equipo_herramientas },
+            { label: 'Botiquín', valor: items.equipo_botiquin, obs: items.obs_equipo_botiquin },
+            { label: 'Kit de Carreteras', valor: items.equipo_carreteras, obs: items.obs_equipo_carreteras },
+            { label: 'Kit Ambiental', valor: items.equipo_ambiental, obs: items.obs_equipo_ambiental }
+        ],
+        varios: [
+            { label: 'Llantas', valor: items.varios_llantas, obs: items.obs_varios_llantas },
+            { label: 'Batería', valor: items.varios_bateria, obs: items.obs_varios_bateria },
+            { label: 'Rines', valor: items.varios_rines, obs: items.obs_varios_rines },
+            { label: 'Cinturones', valor: items.varios_cinturones, obs: items.obs_varios_cinturones },
+            { label: 'Espejos', valor: items.varios_espejos, obs: items.obs_varios_espejos }
+        ]
+    };
+
+    return { inspeccionFormateada, categorias };
+}
+
+// Motor unificado de descarga masiva: renderiza cada informe con views/pdf-template.ejs
+// intacto y los une en un solo PDF con pdf-lib (sin romper la hoja única)
+async function generarPdfUnificadoInspecciones(req, res, filtros) {
+    let browser = null;
+    const respondeJson = req.method === 'POST';
+
+    try {
+        const { ids, fechaInicio, fechaFin, placa, mes, conductorId, conductor } = filtros;
+        const whereClause = { eliminado: false };
+
+        let idsNormalizados = [];
+        if (Array.isArray(ids) && ids.length > 0) {
+            idsNormalizados = ids.map(id => parseInt(id, 10)).filter(n => !isNaN(n));
+        } else if (typeof ids === 'string' && ids.trim() !== '') {
+            idsNormalizados = ids.split(',').map(id => parseInt(id.trim(), 10)).filter(n => !isNaN(n));
+        }
+
+        if (idsNormalizados.length > 0) {
+            whereClause.id = { in: idsNormalizados };
+        } else {
+            if (placa && placa !== 'TODAS' && placa !== 'TODOS' && placa.trim() !== '') {
+                whereClause.vehiculo_placa = placa.trim().toUpperCase();
+            }
+
+            if (conductorId && conductorId !== 'TODOS' && String(conductorId).trim() !== '') {
+                const parsedCondId = parseInt(conductorId, 10);
+                if (!isNaN(parsedCondId)) whereClause.conductor_id = parsedCondId;
+            } else if (conductor && conductor !== 'TODOS' && conductor !== 'Todos' && conductor.trim() !== '') {
+                whereClause.conductor = { nombre: conductor.trim() };
+            }
+
+            if (fechaInicio && fechaFin) {
+                whereClause.fecha_apertura = {
+                    gte: new Date(`${fechaInicio}T00:00:00-05:00`),
+                    lte: new Date(`${fechaFin}T23:59:59-05:00`)
+                };
+            } else if (mes && mes !== 'TODOS' && mes !== 'Todos' && String(mes).trim() !== '') {
+                const mesStr = String(mes).trim();
+                let anio, numMes;
+                if (/^\d{4}-\d{1,2}$/.test(mesStr)) {
+                    [anio, numMes] = mesStr.split('-').map(Number);
+                } else {
+                    anio = new Date().getFullYear();
+                    numMes = parseInt(mesStr, 10);
+                }
+                if (anio && numMes >= 1 && numMes <= 12) {
+                    const ultimoDia = new Date(anio, numMes, 0).getDate();
+                    const mesPad = String(numMes).padStart(2, '0');
+                    whereClause.fecha_apertura = {
+                        gte: new Date(`${anio}-${mesPad}-01T00:00:00-05:00`),
+                        lte: new Date(`${anio}-${mesPad}-${String(ultimoDia).padStart(2, '0')}T23:59:59-05:00`)
+                    };
+                }
+            } else if (!whereClause.vehiculo_placa && !whereClause.conductor_id && !whereClause.conductor) {
+                const msg = 'Debe seleccionar un mes, un rango de fechas o al menos una inspección.';
+                return respondeJson ? res.status(400).json({ message: msg }) : res.status(400).send(msg);
+            }
+        }
+
+        const inspecciones = await prisma.inspeccion.findMany({
+            where: whereClause,
+            include: { conductor: true, vehiculo: true },
+            orderBy: { fecha_apertura: 'asc' }
+        });
+
+        if (inspecciones.length === 0) {
+            const msg = 'No hay inspecciones registradas con los filtros seleccionados.';
+            return respondeJson
+                ? res.status(404).json({ message: msg })
+                : res.send(`<h2 style="text-align:center; padding:50px; font-family:Arial;">${msg}</h2>`);
+        }
+
+        // Protección de memoria para evitar saturar el servidor si alguien intenta bajar toda la BD sin filtrar
+        if (inspecciones.length > 150) {
+            const msg = `Se encontraron ${inspecciones.length} inspecciones. Por favor filtra por placa o por mes (máximo 150 páginas por PDF).`;
+            return respondeJson
+                ? res.status(400).json({ message: msg })
+                : res.status(400).send(`<h2 style="text-align:center; padding:50px; font-family:Arial;">${msg}</h2>`);
+        }
+
+        let logoSrc = '';
+        try {
+            const logoPath = path.join(__dirname, 'public/images/logo.png');
+            if (fs.existsSync(logoPath)) {
+                logoSrc = `data:image/png;base64,${fs.readFileSync(logoPath).toString('base64')}`;
+            }
+        } catch (e) {}
+
+        const templatePath = path.join(__dirname, 'views/pdf-template.ejs');
+        const fechaImpresion = new Date().toLocaleString('es-ES');
+
+        // Abrir UN solo navegador y UNA sola pestaña para todo el lote
+        browser = await puppeteer.launch({
+            headless: true,
+            args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']
+        });
+        const page = await browser.newPage();
+
+        // Documento PDF maestro donde se insertará cada hoja sin alterar su diseño
+        const pdfUnificado = await PDFDocument.create();
+
+        for (const insp of inspecciones) {
+            const { inspeccionFormateada, categorias } = construirDatosPdfInspeccion(insp, req.usuario);
+
+            const html = await ejs.renderFile(templatePath, {
+                inspeccion: inspeccionFormateada,
+                categorias,
+                logoSrc,
+                fechaImpresion,
+                adminSolicitante: req.usuario.nombre,
+                formatoCodigo: 'SST-F-01'
+            });
+
+            await page.setContent(html, { waitUntil: 'networkidle0' });
+
+            // Exactamente los mismos parámetros de tu PDF individual (1 hoja Letter, margen 10px)
+            const pdfIndividualBytes = await page.pdf({
+                format: 'Letter',
+                printBackground: true,
+                margin: { top: '10px', right: '10px', bottom: '10px', left: '10px' }
+            });
+
+            const docTemporal = await PDFDocument.load(pdfIndividualBytes);
+            const paginasCopiadas = await pdfUnificado.copyPages(docTemporal, docTemporal.getPageIndices());
+            paginasCopiadas.forEach(p => pdfUnificado.addPage(p));
+        }
+
+        await browser.close();
+        browser = null;
+
+        const pdfFinalBytes = await pdfUnificado.save();
+
+        const etiquetaPlaca = (placa && placa !== 'TODAS' && placa !== 'TODOS')
+            ? placa.trim().toUpperCase()
+            : (inspecciones.length > 0 && new Set(inspecciones.map(i => i.vehiculo_placa)).size === 1
+                ? inspecciones[0].vehiculo_placa
+                : 'Flota');
+        const etiquetaPeriodo = (fechaInicio && fechaFin)
+            ? `${fechaInicio}_al_${fechaFin}`
+            : (mes ? `Mes_${mes}` : 'Seleccion');
+        const nombreArchivo = `Inspecciones_${etiquetaPlaca}_${etiquetaPeriodo}_${inspecciones.length}pags.pdf`;
+
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Disposition', `attachment; filename="${nombreArchivo}"`);
+        res.end(Buffer.from(pdfFinalBytes));
+
+    } catch (error) {
+        if (browser) await browser.close();
+        console.error('Error generando PDF unificado:', error);
+        if (respondeJson) {
+            res.status(500).json({ message: 'Error al generar el PDF unificado.' });
+        } else {
+            res.status(500).send('Error al generar el Libro Detallado PDF.');
+        }
+    }
+}
+
 app.get('/admin/inspeccion/reporte-maestro', verificarRol(['admin']), async (req, res) => {
     let browser = null;
     try {
@@ -751,10 +1020,10 @@ app.get('/admin/inspeccion/reporte-maestro', verificarRol(['admin']), async (req
         const inspecciones = await prisma.inspeccion.findMany({
             where: whereClause,
             include: { conductor: true, vehiculo: true },
-            orderBy: { fecha_apertura: 'asc' } 
+            orderBy: { fecha_apertura: 'asc' }
         });
 
-        if(inspecciones.length === 0) return res.send('<h2>No hay registros en estas fechas.</h2>');
+        if (inspecciones.length === 0) return res.send('<h2>No hay registros en estas fechas.</h2>');
 
         let total = inspecciones.length;
         let aprobadas = 0, conDefectos = 0;
@@ -764,7 +1033,7 @@ app.get('/admin/inspeccion/reporte-maestro', verificarRol(['admin']), async (req
             const datos = insp.datos_chequeo || {};
             const items = datos.chequeo_items || {};
             let fallasExtraidas = [];
-            
+
             for (const key in items) {
                 if (items[key] === 'MALO' && !key.startsWith('obs_')) {
                     fallasExtraidas.push({
@@ -773,7 +1042,7 @@ app.get('/admin/inspeccion/reporte-maestro', verificarRol(['admin']), async (req
                     });
                 }
             }
-            
+
             let tieneFallas = fallasExtraidas.length > 0 || (datos.descripcion_defecto && datos.descripcion_defecto.trim() !== '');
             let estadoLegible = 'En Curso';
 
@@ -807,14 +1076,14 @@ app.get('/admin/inspeccion/reporte-maestro', verificarRol(['admin']), async (req
 
         const templatePath = path.join(__dirname, 'views/pdf-maestro.ejs');
         const html = await ejs.renderFile(templatePath, {
-            fechaInicio, fechaFin, placaSeleccionada: placa, total, aprobadas, conDefectos, 
+            fechaInicio, fechaFin, placaSeleccionada: placa, total, aprobadas, conDefectos,
             tablaEjecutiva, inspeccionesConDefectos, logoSrc, fechaImpresion: new Date().toLocaleString('es-CO')
         });
 
         browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] });
         const page = await browser.newPage();
         await page.setContent(html, { waitUntil: 'networkidle0' });
-        const pdfBytes = await page.pdf({ format: 'Letter', printBackground: true, margin: { top: '15px', bottom: '15px', right: '15px', left: '15px' }});
+        const pdfBytes = await page.pdf({ format: 'Letter', printBackground: true, margin: { top: '15px', bottom: '15px', right: '15px', left: '15px' } });
         await browser.close();
 
         res.setHeader('Content-Type', 'application/pdf');
@@ -822,167 +1091,25 @@ app.get('/admin/inspeccion/reporte-maestro', verificarRol(['admin']), async (req
         res.end(Buffer.from(pdfBytes));
 
     } catch (error) {
-        if (browser) await browser.close(); 
+        if (browser) await browser.close();
         console.error('Error Reporte Maestro:', error);
         res.status(500).send('Error generando el Reporte Maestro.');
     }
 });
 
-// DESCARGA MASIVA (LIBRO DETALLADO)
+// DESCARGA MASIVA UNIFICADA (GET: enlaces/formularios por Rango, Mes, Placa o IDs)
 app.get('/admin/inspeccion/descarga-masiva', verificarRol(['admin']), async (req, res) => {
-    let browser = null;
-    try {
-        const { fechaInicio, fechaFin, placa } = req.query;
-        if (!fechaInicio || !fechaFin) return res.status(400).send("Debe seleccionar fechas.");
+    await generarPdfUnificadoInspecciones(req, res, req.query);
+});
 
-        const startDate = new Date(fechaInicio + 'T00:00:00');
-        const endDate = new Date(fechaFin + 'T23:59:59');
-
-        let whereClause = { eliminado: false, fecha_apertura: { gte: startDate, lte: endDate } };
-        if (placa && placa !== 'TODAS') whereClause.vehiculo_placa = placa;
-
-        const inspecciones = await prisma.inspeccion.findMany({
-            where: whereClause,
-            include: { conductor: true, vehiculo: true },
-            orderBy: { fecha_apertura: 'asc' } 
-        });
-
-        if(inspecciones.length === 0) return res.send('<h2 style="text-align:center; padding:50px;">No hay registros en este rango de fechas para descargar.</h2>');
-
-        let logoSrc = '';
-        try {
-            const logoPath = path.join(__dirname, 'public/images/logo.png');
-            if (fs.existsSync(logoPath)) logoSrc = `data:image/png;base64,${fs.readFileSync(logoPath).toString('base64')}`;
-        } catch (e) {}
-
-        const templatePath = path.join(__dirname, 'views/pdf-template.ejs');
-        let htmlCompilado = `<!DOCTYPE html><html><head><meta charset="UTF-8"><style>.page-break { page-break-after: always; }</style></head><body>`;
-
-        for (let i = 0; i < inspecciones.length; i++) {
-            const insp = inspecciones[i];
-            const datos = insp.datos_chequeo || {};
-            const items = datos.chequeo_items || {};
-
-            let total_bueno = 0, total_malo = 0, total_na = 0;
-            for (const key in items) {
-                if (items[key] === 'BUENO') total_bueno++;
-                if (items[key] === 'MALO') total_malo++;
-                if (items[key] === 'NA') total_na++;
-            }
-
-            let estadoReal = 'pendiente';
-            if (insp.estado === 'Finalizada') {
-                if (total_malo > 0 || (datos.descripcion_defecto && datos.descripcion_defecto.trim() !== '')) estadoReal = 'con_defectos';
-                else estadoReal = 'aprobado';
-            }
-
-            const inspeccionFormateada = {
-                id: insp.id, placa: insp.vehiculo_placa, codigo_inspeccion: insp.id,
-                fecha_inspeccion: insp.fecha_apertura,
-                hora_inspeccion: new Date(insp.fecha_apertura).toLocaleTimeString('es-ES', {hour: '2-digit', minute:'2-digit'}),
-                hora_salida: insp.fecha_cierre ? new Date(insp.fecha_cierre).toLocaleTimeString('es-ES', {hour: '2-digit', minute:'2-digit'}) : '',
-                estado: estadoReal, nombre_conductor: insp.conductor.nombre, cc_conductor: insp.conductor.documento,
-                tipo_vehiculo: insp.vehiculo.tipo, licencia_conductor: datos.licencia_conductor || items.licencia_conductor,
-                categoria_licencia: datos.categoria_licencia || items.categoria_licencia,
-                modelo_vehiculo: insp.vehiculo.modelo, empresa: datos.empresa || items.empresa,
-                vigencia_licencia: datos.vigencia_licencia || items.vigencia_licencia,
-                doc_licencia_transito: datos.doc_licencia_transito || items.doc_licencia_transito || '',
-                fecha_vencimiento_soat: datos.fecha_vencimiento_soat || items.fecha_vencimiento_soat || '',
-                fecha_revision: datos.fecha_revision || items.fecha_revision || '',
-                doc_poliza_rcc: datos.doc_poliza_rcc || items.doc_poliza_rcc || '',
-                doc_poliza_todo_riesgo: datos.doc_poliza_todo_riesgo || items.doc_poliza_todo_riesgo || '',
-                doc_tarjeta_operacion: datos.doc_tarjeta_operacion || items.doc_tarjeta_operacion || '',
-                fecha_cambio_aceite: datos.fecha_cambio_aceite || items.fecha_cambio_aceite || '',
-                kilometraje_entrada: insp.kilometraje_salida, kilometraje_salida: datos.kilometraje_final,
-                distancia_recorrida: datos.kilometraje_final ? (parseFloat(datos.kilometraje_final) - parseFloat(insp.kilometraje_salida)).toFixed(1) : 0,
-                total_bueno, total_malo, total_na, observaciones_generales: datos.observaciones_generales,
-                tiene_defectos: (total_malo > 0 || items.defecto_frontal || items.defecto_trasero || items.defecto_lateral_izq || items.defecto_lateral_der || items.defecto_motor || items.defecto_chasis || datos.descripcion_defecto) ? 1 : 0,
-                defecto_frontal: !!items.defecto_frontal, defecto_trasero: !!items.defecto_trasero,
-                defecto_lateral_izq: !!items.defecto_lateral_izq, defecto_lateral_der: !!items.defecto_lateral_der,
-                defecto_motor: !!items.defecto_motor, defecto_chasis: !!items.defecto_chasis,
-                descripcion_defecto: datos.descripcion_defecto, firma_conductor: datos.firma_conductor, 
-                nombre_firma_conductor: datos.nombre_firma_conductor || insp.conductor.nombre,
-                firma_coordinador_img: datos.firma_coordinador_img || null,
-                firma_coordinador: datos.nombre_coordinador || req.usuario?.nombre, 
-                cc_coordinador: datos.cc_coordinador || req.usuario?.documento
-            };
-
-            const categorias = {
-                niveles: [
-                    { label: 'Líquido refrigerante', valor: items.nivel_refrigerante, obs: items.obs_nivel_refrigerante },
-                    { label: 'Líquido de frenos', valor: items.nivel_frenos, obs: items.obs_nivel_frenos },
-                    { label: 'Aceite motor', valor: items.nivel_aceite, obs: items.obs_nivel_aceite },
-                    { label: 'Líquido hidráulico', valor: items.nivel_hidraulico, obs: items.obs_nivel_hidraulico },
-                    { label: 'Agua limpiavidrios', valor: items.nivel_agua, obs: items.obs_nivel_agua }
-                ],
-                pedales: [
-                    { label: 'Acelerador', valor: items.pedal_acelerador, obs: items.obs_pedal_acelerador },
-                    { label: 'Clutch/Embrague', valor: items.pedal_clutch, obs: items.obs_pedal_clutch },
-                    { label: 'Freno', valor: items.pedal_freno, obs: items.obs_pedal_freno }
-                ],
-                luces: [
-                    { label: 'Luces principales', valor: items.luz_principales, obs: items.obs_luz_principales },
-                    { label: 'Direccionales', valor: items.luz_direccionales, obs: items.obs_luz_direccionales },
-                    { label: 'Estacionarias', valor: items.luz_estacionarias, obs: items.obs_luz_estacionarias },
-                    { label: 'Stops/Frenos', valor: items.luz_stops, obs: items.obs_luz_stops },
-                    { label: 'Testigos tablero', valor: items.luz_testigos, obs: items.obs_luz_testigos },
-                    { label: 'Luz reversa', valor: items.luz_reversa, obs: items.obs_luz_reversa },
-                    { label: 'Luces internas', valor: items.luz_internas, obs: items.obs_luz_internas }
-                ],
-                equipo: [
-                    { label: 'Extintor', valor: items.equipo_extintor, obs: items.obs_equipo_extintor },
-                    { label: 'Fecha Venc. Extintor', valor: items.equipo_fecha_extintor, obs: items.obs_equipo_fecha_extintor },
-                    { label: 'Llanta de repuesto', valor: items.equipo_llanta, obs: items.obs_equipo_llanta },
-                    { label: 'Señales reflectivas', valor: items.equipo_senales, obs: items.obs_equipo_senales },
-                    { label: 'Caja herramientas', valor: items.equipo_herramientas, obs: items.obs_equipo_herramientas },
-                    { label: 'Botiquín', valor: items.equipo_botiquin, obs: items.obs_equipo_botiquin },
-                    { label: 'Kit de Carreteras', valor: items.equipo_carreteras, obs: items.obs_equipo_carreteras },
-                    { label: 'Kit Ambiental', valor: items.equipo_ambiental, obs: items.obs_equipo_ambiental }
-                ],
-                varios: [
-                    { label: 'Llantas', valor: items.varios_llantas, obs: items.obs_varios_llantas },
-                    { label: 'Batería', valor: items.varios_bateria, obs: items.obs_varios_bateria },
-                    { label: 'Rines', valor: items.varios_rines, obs: items.obs_varios_rines },
-                    { label: 'Cinturones', valor: items.varios_cinturones, obs: items.obs_varios_cinturones },
-                    { label: 'Espejos', valor: items.varios_espejos, obs: items.obs_varios_espejos }
-                ]
-            };
-
-            const htmlUnico = await ejs.renderFile(templatePath, {
-                inspeccion: inspeccionFormateada,
-                categorias: categorias, 
-                logoSrc: logoSrc, 
-                fechaImpresion: new Date().toLocaleString('es-ES'),
-                adminSolicitante: req.usuario.nombre,
-                formatoCodigo: 'SST-F-01'
-            });
-
-            htmlCompilado += `<div class="page-break">${htmlUnico}</div>`;
-        }
-        
-        htmlCompilado += `</body></html>`;
-
-        browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] });
-        const page = await browser.newPage();
-        await page.setContent(htmlCompilado, { waitUntil: 'networkidle0' });
-        
-        const pdfBytes = await page.pdf({ format: 'Letter', printBackground: true, margin: { top: '10px', right: '10px', bottom: '10px', left: '10px' }});
-        await browser.close();
-
-        res.setHeader('Content-Type', 'application/pdf');
-        res.setHeader('Content-Disposition', `attachment; filename="Libro_Detallado_${fechaInicio}_al_${fechaFin}.pdf"`);
-        res.end(Buffer.from(pdfBytes));
-
-    } catch (error) {
-        if (browser) await browser.close(); 
-        console.error('Error generando Descarga Masiva:', error);
-        res.status(500).send('Error al generar el Libro Detallado PDF.');
-    }
+// DESCARGA MASIVA UNIFICADA (POST: botón en un clic desde el panel admin.ejs)
+app.post('/admin/inspeccion/descarga-masiva', verificarRol(['admin']), async (req, res) => {
+    await generarPdfUnificadoInspecciones(req, res, req.body);
 });
 
 // PDF Individual
 app.get('/admin/inspeccion/pdf/:id', verificarRol(['admin']), async (req, res) => {
-    let browser = null; 
+    let browser = null;
     try {
         const inspeccionId = parseInt(req.params.id);
         const insp = await prisma.inspeccion.findUnique({
@@ -992,93 +1119,7 @@ app.get('/admin/inspeccion/pdf/:id', verificarRol(['admin']), async (req, res) =
 
         if (!insp || insp.eliminado) return res.status(404).send('La inspección no existe.');
 
-        const datos = insp.datos_chequeo || {};
-        const items = datos.chequeo_items || {};
-
-        let total_bueno = 0, total_malo = 0, total_na = 0;
-        for (const key in items) {
-            if (items[key] === 'BUENO') total_bueno++;
-            if (items[key] === 'MALO') total_malo++;
-            if (items[key] === 'NA') total_na++;
-        }
-
-        let estadoReal = 'pendiente';
-        if (insp.estado === 'Finalizada') {
-            if (total_malo > 0 || (datos.descripcion_defecto && datos.descripcion_defecto.trim() !== '')) estadoReal = 'con_defectos';
-            else estadoReal = 'aprobado';
-        }
-
-        const inspeccionFormateada = {
-            id: insp.id, placa: insp.vehiculo_placa, codigo_inspeccion: insp.id,
-            fecha_inspeccion: insp.fecha_apertura,
-            hora_inspeccion: new Date(insp.fecha_apertura).toLocaleTimeString('es-ES', {hour: '2-digit', minute:'2-digit'}),
-            hora_salida: insp.fecha_cierre ? new Date(insp.fecha_cierre).toLocaleTimeString('es-ES', {hour: '2-digit', minute:'2-digit'}) : '',
-            estado: estadoReal, nombre_conductor: insp.conductor.nombre, cc_conductor: insp.conductor.documento,
-            tipo_vehiculo: insp.vehiculo.tipo, licencia_conductor: datos.licencia_conductor || items.licencia_conductor,
-            categoria_licencia: datos.categoria_licencia || items.categoria_licencia,
-            modelo_vehiculo: insp.vehiculo.modelo, empresa: datos.empresa || items.empresa,
-            vigencia_licencia: datos.vigencia_licencia || items.vigencia_licencia,
-            doc_licencia_transito: datos.doc_licencia_transito || items.doc_licencia_transito || '',
-            fecha_vencimiento_soat: datos.fecha_vencimiento_soat || items.fecha_vencimiento_soat || '',
-            fecha_revision: datos.fecha_revision || items.fecha_revision || '',
-            doc_poliza_rcc: datos.doc_poliza_rcc || items.doc_poliza_rcc || '',
-            doc_poliza_todo_riesgo: datos.doc_poliza_todo_riesgo || items.doc_poliza_todo_riesgo || '',
-            doc_tarjeta_operacion: datos.doc_tarjeta_operacion || items.doc_tarjeta_operacion || '',
-            fecha_cambio_aceite: datos.fecha_cambio_aceite || items.fecha_cambio_aceite || '',
-            kilometraje_entrada: insp.kilometraje_salida, kilometraje_salida: datos.kilometraje_final,
-            distancia_recorrida: datos.kilometraje_final ? (parseFloat(datos.kilometraje_final) - parseFloat(insp.kilometraje_salida)).toFixed(1) : 0,
-            total_bueno, total_malo, total_na, observaciones_generales: datos.observaciones_generales,
-            tiene_defectos: (total_malo > 0 || items.defecto_frontal || items.defecto_trasero || items.defecto_lateral_izq || items.defecto_lateral_der || items.defecto_motor || items.defecto_chasis || datos.descripcion_defecto) ? 1 : 0,
-            defecto_frontal: !!items.defecto_frontal, defecto_trasero: !!items.defecto_trasero,
-            defecto_lateral_izq: !!items.defecto_lateral_izq, defecto_lateral_der: !!items.defecto_lateral_der,
-            defecto_motor: !!items.defecto_motor, defecto_chasis: !!items.defecto_chasis,
-            descripcion_defecto: datos.descripcion_defecto, firma_conductor: datos.firma_conductor, 
-            nombre_firma_conductor: datos.nombre_firma_conductor || insp.conductor.nombre,
-            firma_coordinador_img: datos.firma_coordinador_img || null,
-            firma_coordinador: datos.nombre_coordinador || req.usuario.nombre, 
-            cc_coordinador: datos.cc_coordinador || req.usuario.documento
-        };
-
-        const categorias = {
-            niveles: [
-                { label: 'Líquido refrigerante', valor: items.nivel_refrigerante, obs: items.obs_nivel_refrigerante },
-                { label: 'Líquido de frenos', valor: items.nivel_frenos, obs: items.obs_nivel_frenos },
-                { label: 'Aceite motor', valor: items.nivel_aceite, obs: items.obs_nivel_aceite },
-                { label: 'Líquido hidráulico', valor: items.nivel_hidraulico, obs: items.obs_nivel_hidraulico },
-                { label: 'Agua limpiavidrios', valor: items.nivel_agua, obs: items.obs_nivel_agua }
-            ],
-            pedales: [
-                { label: 'Acelerador', valor: items.pedal_acelerador, obs: items.obs_pedal_acelerador },
-                { label: 'Clutch/Embrague', valor: items.pedal_clutch, obs: items.obs_pedal_clutch },
-                { label: 'Freno', valor: items.pedal_freno, obs: items.obs_pedal_freno }
-            ],
-            luces: [
-                { label: 'Luces principales', valor: items.luz_principales, obs: items.obs_luz_principales },
-                { label: 'Direccionales', valor: items.luz_direccionales, obs: items.obs_luz_direccionales },
-                { label: 'Estacionarias', valor: items.luz_estacionarias, obs: items.obs_luz_estacionarias },
-                { label: 'Stops/Frenos', valor: items.luz_stops, obs: items.obs_luz_stops },
-                { label: 'Testigos tablero', valor: items.luz_testigos, obs: items.obs_luz_testigos },
-                { label: 'Luz reversa', valor: items.luz_reversa, obs: items.obs_luz_reversa },
-                { label: 'Luces internas', valor: items.luz_internas, obs: items.obs_luz_internas }
-            ],
-            equipo: [
-                { label: 'Extintor', valor: items.equipo_extintor, obs: items.obs_equipo_extintor },
-                { label: 'Fecha Venc. Extintor', valor: items.equipo_fecha_extintor, obs: items.obs_equipo_fecha_extintor },
-                { label: 'Llanta de repuesto', valor: items.equipo_llanta, obs: items.obs_equipo_llanta },
-                { label: 'Señales reflectivas', valor: items.equipo_senales, obs: items.obs_equipo_senales },
-                { label: 'Caja herramientas', valor: items.equipo_herramientas, obs: items.obs_equipo_herramientas },
-                { label: 'Botiquín', valor: items.equipo_botiquin, obs: items.obs_equipo_botiquin },
-                { label: 'Kit de Carreteras', valor: items.equipo_carreteras, obs: items.obs_equipo_carreteras },
-                { label: 'Kit Ambiental', valor: items.equipo_ambiental, obs: items.obs_equipo_ambiental }
-            ],
-            varios: [
-                { label: 'Llantas', valor: items.varios_llantas, obs: items.obs_varios_llantas },
-                { label: 'Batería', valor: items.varios_bateria, obs: items.obs_varios_bateria },
-                { label: 'Rines', valor: items.varios_rines, obs: items.obs_varios_rines },
-                { label: 'Cinturones', valor: items.varios_cinturones, obs: items.obs_varios_cinturones },
-                { label: 'Espejos', valor: items.varios_espejos, obs: items.obs_varios_espejos }
-            ]
-        };
+        const { inspeccionFormateada, categorias } = construirDatosPdfInspeccion(insp, req.usuario);
 
         let logoSrc = '';
         try {
@@ -1089,8 +1130,8 @@ app.get('/admin/inspeccion/pdf/:id', verificarRol(['admin']), async (req, res) =
         const templatePath = path.join(__dirname, 'views/pdf-template.ejs');
         const html = await ejs.renderFile(templatePath, {
             inspeccion: inspeccionFormateada,
-            categorias: categorias, 
-            logoSrc: logoSrc, 
+            categorias: categorias,
+            logoSrc: logoSrc,
             fechaImpresion: new Date().toLocaleString('es-ES'),
             adminSolicitante: req.usuario.nombre,
             formatoCodigo: 'SST-F-01'
@@ -1099,8 +1140,8 @@ app.get('/admin/inspeccion/pdf/:id', verificarRol(['admin']), async (req, res) =
         browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] });
         const page = await browser.newPage();
         await page.setContent(html, { waitUntil: 'networkidle0' });
-        
-        const pdfBytes = await page.pdf({ format: 'Letter', printBackground: true, margin: { top: '10px', right: '10px', bottom: '10px', left: '10px' }});
+
+        const pdfBytes = await page.pdf({ format: 'Letter', printBackground: true, margin: { top: '10px', right: '10px', bottom: '10px', left: '10px' } });
         await browser.close();
 
         res.setHeader('Content-Type', 'application/pdf');
@@ -1108,7 +1149,7 @@ app.get('/admin/inspeccion/pdf/:id', verificarRol(['admin']), async (req, res) =
         res.end(Buffer.from(pdfBytes));
 
     } catch (error) {
-        if (browser) await browser.close(); 
+        if (browser) await browser.close();
         console.error('Error generando PDF:', error);
         res.status(500).send('Error al generar PDF.');
     }
@@ -1122,8 +1163,8 @@ app.get('/admin/inspeccion/pdf/:id', verificarRol(['admin']), async (req, res) =
 app.get('/admin/patio/nuevo', verificarRol(['admin']), async (req, res) => {
     try {
         const vehiculos = await prisma.vehiculo.findMany({ orderBy: { placa: 'asc' } });
-        res.render('patio-nuevo', { 
-            title: 'Control de Patio 360', 
+        res.render('patio-nuevo', {
+            title: 'Control de Patio 360',
             vehiculos,
             usuario: req.usuario || req.user || { nombre: 'Admin' }
         });
@@ -1136,7 +1177,7 @@ app.post('/admin/patio/guardar', verificarRol(['admin']), async (req, res) => {
     let browser = null;
     try {
         const { placa, tipo_movimiento, evidenciasJSON, firmaBase64 } = req.body;
-        const adminId = req.usuario ? req.usuario.id : (req.user ? req.user.id : 1); 
+        const adminId = req.usuario ? req.usuario.id : (req.user ? req.user.id : 1);
         const evidenciasObj = JSON.parse(evidenciasJSON);
 
         const nuevoRegistro = await prisma.inspeccionPatio.create({
@@ -1144,18 +1185,18 @@ app.post('/admin/patio/guardar', verificarRol(['admin']), async (req, res) => {
                 vehiculo_placa: placa || 'SIN-PLACA',
                 admin_id: adminId,
                 tipo_movimiento: tipo_movimiento,
-                evidencias: evidenciasObj, 
+                evidencias: evidenciasObj,
                 firma_admin: firmaBase64,
                 correo_enviado: false
             },
-            include: { admin: true } 
+            include: { admin: true }
         });
 
         const templatePath = path.join(__dirname, 'views/pdf-patio.ejs');
         const html = await ejs.renderFile(templatePath, {
             registro: nuevoRegistro,
             evidencias: evidenciasObj,
-            datos: evidenciasObj, 
+            datos: evidenciasObj,
             inspeccion: nuevoRegistro,
             fechaImpresion: new Date().toLocaleString('es-CO')
         });
@@ -1163,7 +1204,7 @@ app.post('/admin/patio/guardar', verificarRol(['admin']), async (req, res) => {
         browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] });
         const page = await browser.newPage();
         await page.setContent(html, { waitUntil: 'networkidle0' });
-        
+
         const pdfBytes = await page.pdf({ format: 'Letter', printBackground: true, margin: { top: '20px', right: '20px', bottom: '20px', left: '20px' } });
         await browser.close();
 
@@ -1181,7 +1222,7 @@ app.get('/admin/patio/historial', verificarRol(['admin']), async (req, res) => {
     try {
         const inspecciones = await prisma.inspeccionPatio.findMany({
             orderBy: { fecha_registro: 'desc' },
-            include: { admin: true } 
+            include: { admin: true }
         });
         res.render('historial-patio', { title: 'Historial de Patio', inspecciones });
     } catch (error) {
@@ -1195,9 +1236,9 @@ app.get('/admin/patio/pdf/:id', verificarRol(['admin']), async (req, res) => {
             where: { id: parseInt(req.params.id) },
             include: { admin: true }
         });
-        
+
         if (!inspeccion) return res.status(404).send('Inspección no encontrada');
-        
+
         const datos = typeof inspeccion.evidencias === 'string' ? JSON.parse(inspeccion.evidencias) : inspeccion.evidencias;
 
         res.render('pdf-patio', { title: `Inspección ${inspeccion.vehiculo_placa}`, inspeccion: inspeccion, registro: inspeccion, datos: datos, evidencias: datos, fechaImpresion: new Date().toLocaleString('es-CO') });
@@ -1216,7 +1257,7 @@ app.post('/admin/patio/enviar-correo/:id', verificarRol(['admin']), async (req, 
     try {
         const id = parseInt(req.params.id);
         const correoCliente = req.body.correo;
-        
+
         const inspeccion = await prisma.inspeccionPatio.findUnique({
             where: { id: id },
             include: { admin: true }
@@ -1224,35 +1265,35 @@ app.post('/admin/patio/enviar-correo/:id', verificarRol(['admin']), async (req, 
 
         if (!inspeccion) return res.status(404).send('Inspección no encontrada');
 
-        const datos = typeof inspeccion.evidencias === 'string' 
-            ? JSON.parse(inspeccion.evidencias) 
+        const datos = typeof inspeccion.evidencias === 'string'
+            ? JSON.parse(inspeccion.evidencias)
             : inspeccion.evidencias;
 
         const templatePath = path.join(__dirname, 'views/pdf-patio.ejs');
         const html = await ejs.renderFile(templatePath, {
             registro: inspeccion,
             evidencias: datos,
-            datos: datos, 
+            datos: datos,
             inspeccion: inspeccion,
             fechaImpresion: new Date().toLocaleString('es-CO')
         });
 
         browser = await puppeteer.launch({ args: ['--no-sandbox', '--disable-setuid-sandbox'] });
         const page = await browser.newPage();
-        await page.setContent(html, { waitUntil: 'networkidle0' }); 
+        await page.setContent(html, { waitUntil: 'networkidle0' });
         const pdfBuffer = await page.pdf({ format: 'Letter', printBackground: true, margin: { top: '20px', right: '20px', bottom: '20px', left: '20px' } });
         await browser.close();
 
         const transporter = nodemailer.createTransport({
-            service: 'gmail', 
+            service: 'gmail',
             auth: {
-                user: 'operaciones.omegagroupsas@gmail.com', 
-                pass: 'Rosalbamoreno27.'      
+                user: 'operaciones.omegagroupsas@gmail.com',
+                pass: 'Rosalbamoreno27.'
             }
         });
 
-        const protocolo = req.protocol; 
-        const host = req.get('host'); 
+        const protocolo = req.protocol;
+        const host = req.get('host');
         const urlPdf = `${protocolo}://${host}/admin/patio/pdf/${id}`;
 
         const mailOptions = {
@@ -1411,8 +1452,8 @@ function calcularResumenPostPlanilla(fechaStr, finApp24, finGPS24, listaViajes =
     let rangoExtra12h = '';
     let diffCobroExtraMin = 0;
     let tiempoCobroExtraStr = '';
-    let kmExtra = (kmExtraManual !== null && kmExtraManual !== undefined && kmExtraManual !== '') 
-        ? parseFloat(kmExtraManual) 
+    let kmExtra = (kmExtraManual !== null && kmExtraManual !== undefined && kmExtraManual !== '')
+        ? parseFloat(kmExtraManual)
         : 0;
 
     if (finApp24 && finGPS24 && /^\d{1,2}:\d{2}/.test(finApp24) && /^\d{1,2}:\d{2}/.test(finGPS24)) {
@@ -1450,7 +1491,7 @@ function calcularResumenPostPlanilla(fechaStr, finApp24, finGPS24, listaViajes =
                 });
                 kmExtra = metrosExtra / 1000;
             }
-        } 
+        }
         // Caso 2: El conductor cerró la planilla DESPUÉS de que el GPS ya se había apagado (Cobro de más)
         else if (minApp - minGps > 20) {
             diffCobroExtraMin = minApp - minGps;
@@ -1655,9 +1696,9 @@ async function extraerDiaCompletoTraccar(serverUrl, token, deviceId, fechaYYYYMM
 // 9.1 DASHBOARD PRINCIPAL DE AUDITORÍA GPS
 app.get('/admin/auditoria-horas', verificarRol(['admin']), async (req, res) => {
     try {
-        const mesActual = req.query.mes || new Date().toISOString().slice(0, 7); 
+        const mesActual = req.query.mes || new Date().toISOString().slice(0, 7);
         const placaSeleccionada = req.query.placa || 'TODOS';
-        
+
         const vehiculosDB = await prisma.vehiculo.findMany({ orderBy: { placa: 'asc' } });
         const conductoresDB = await prisma.usuario.findMany({ where: { rol: 'conductor' }, orderBy: { nombre: 'asc' } });
 
@@ -1992,8 +2033,8 @@ app.get('/admin/auditoria-horas', verificarRol(['admin']), async (req, res) => {
                     id: inData ? inData.id : 'nuevo',
                     fecha: dateStr,
                     placa: placaMostrar,
-                    conductor: inData 
-                        ? (datosJSON.conductor_manual || inData.conductor.nombre) 
+                    conductor: inData
+                        ? (datosJSON.conductor_manual || inData.conductor.nombre)
                         : (ultimoConductorPorPlaca[clavePlaca] ? `${ultimoConductorPorPlaca[clavePlaca]} (Sin Planilla)` : 'N/A (Sin App)'),
                     inicioApp: inicioApp24,
                     finApp: finApp24,
@@ -2536,7 +2577,7 @@ const CUENTAS_PLASPY = [
     { alias: 'jhonser28', user: 'jhonser28@hotmail.com', apiKey: '9GOpyysGrwWq8/qatFJ02bQoMRC6UyVv4/di0mzKZKs=' }
 ];
 
-let cacheTokensPlaspy = {}; 
+let cacheTokensPlaspy = {};
 let cacheDispositivosPlaspy = { lista: [], expira: 0 };
 
 async function obtenerTokenPlaspyUnico(cuenta) {
@@ -2627,7 +2668,7 @@ app.get('/test-plaspy', verificarRol(['admin']), async (req, res) => {
     }
 
     const dispositivo_id = String(req.query.dispositivo_id || '').trim();
-    
+
     let devices = [];
     let errorConexion = null;
     let resumenActividad = null;
@@ -2639,13 +2680,13 @@ app.get('/test-plaspy', verificarRol(['admin']), async (req, res) => {
         if (dispositivo_id && fecha_viaje) {
             const devInfo = devices.find(d => d.id === dispositivo_id);
             if (!devInfo) throw new Error('El dispositivo seleccionado no existe en las cuentas conectadas.');
-            
+
             const cuentaPropietaria = CUENTAS_PLASPY.find(c => c.alias === devInfo.cuentaAlias);
             const token = await obtenerTokenPlaspyUnico(cuentaPropietaria);
 
             const payload = { from: `${fecha_viaje}T00:00:00`, to: `${fecha_viaje}T23:59:59` };
             const urlLoc = `https://api.plaspy.com/api/devices/${encodeURIComponent(dispositivo_id)}/locations`;
-            
+
             const locRes = await fetchConTimeout(urlLoc, {
                 method: 'POST',
                 headers: {
